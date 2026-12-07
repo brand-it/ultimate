@@ -382,7 +382,7 @@ export default function watchdog(host: ExtensionHost) {
           })
           reported.failures.sort((a, b) => b.at - a.at)
           reported.failures.splice(FAILURE_LIMIT)
-          await host.need(NetworkFallback).restore(tx, conversation)
+          await host.want(NetworkFallback)?.restore(tx, conversation)
           return terminal
         }, ctx)
       },
@@ -482,7 +482,7 @@ export default function watchdog(host: ExtensionHost) {
       const error = task.state.outcome.error.message
       const { retries, previous } = await continuedFrom(tx, recipient, runInputs)
       const { hint, temporary } = repeatedStall(error, previous) ?? diagnose(error, info.assistant)
-      await host.need(NetworkFallback).switch(tx, child.id, error)
+      await host.want(NetworkFallback)?.switch(tx, child.id, error)
       await tx.createTask(
         Watchdog,
         {
@@ -557,7 +557,7 @@ export default function watchdog(host: ExtensionHost) {
           const id = task.conversationId
           recovery = recovery
             .then(() =>
-              host.harness().commit((tx) => host.need(NetworkFallback).restore(tx, id), context),
+              host.harness().commit((tx) => host.want(NetworkFallback)?.restore(tx, id), context),
             )
             .catch((error: unknown) => host.notice(`Watchdog recovery failed: ${String(error)}`))
         }
