@@ -30,6 +30,11 @@ const gitConfigs = Number(process.env.GIT_CONFIG_COUNT ?? 0)
 process.env[`GIT_CONFIG_KEY_${gitConfigs}`] = 'maintenance.auto'
 process.env[`GIT_CONFIG_VALUE_${gitConfigs}`] = 'false'
 process.env.GIT_CONFIG_COUNT = String(gitConfigs + 1)
+// Test repositories must not sign commits with the machine's key: its signing program (a 1Password agent) is the
+// machine's choice and may be down, and every test that commits would then fail on the signature, not the code.
+process.env[`GIT_CONFIG_KEY_${gitConfigs + 1}`] = 'commit.gpgsign'
+process.env[`GIT_CONFIG_VALUE_${gitConfigs + 1}`] = 'false'
+process.env.GIT_CONFIG_COUNT = String(gitConfigs + 2)
 // Instance startup sweeps must never inspect the machine's real preview homes during tests.
 const previousTmpdir = process.env.TMPDIR
 process.env.TMPDIR = testTmpdir

@@ -4,6 +4,7 @@ import { For, Show } from 'solid-js'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control.solid.tsx'
 import { ROOT, cn, useAction, useSystem } from '@/sdk/solid'
 import type { ExtensionInfo, SystemInfo } from '../../shared/protocol.ts'
+import type { EnabledBy } from './refs.ts'
 import { ExtensionsAction } from './refs.ts'
 
 export const sources: Record<ExtensionInfo['source'], string> = {
@@ -27,6 +28,7 @@ export function useDescribed() {
       return readme && !readme.startsWith('#') ? readme : ''
     },
     replaces: (name: string) => entry(name)?.replaces === 'builtin',
+    enabledBy: (name: string): EnabledBy | undefined => entry(name)?.enabledBy,
   }
 }
 

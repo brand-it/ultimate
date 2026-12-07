@@ -1,4 +1,5 @@
 import {
+  BotIcon,
   ChevronRightIcon,
   CircleAlertIcon,
   CopyPlusIcon,
@@ -34,7 +35,10 @@ import type { Secret } from '../secrets/refs.ts'
 import { Heading, Line, Segmented, projectLists, sources, useDescribed } from './parts.solid.tsx'
 import { ExtensionDetails, projectHelpDialog } from './points.web.ts'
 import { switchScope } from './scope.web.ts'
+import type { EnabledBy } from './refs.ts'
 import { AdoptProjectSetupAction, DecideAction, DetailsAction, SetExtensionAction } from './refs.ts'
+
+const enabledAt = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric', year: 'numeric' })
 
 type Scope = 'project' | 'user'
 
@@ -421,6 +425,7 @@ function Row(props: {
   open: boolean
   onOpen: (open: boolean) => void
   replaces: boolean
+  enabledBy?: EnabledBy
   local: boolean
   scope: Scope
   pending?: boolean
@@ -517,6 +522,20 @@ function Row(props: {
               </span>
             )}
           </Show>
+          <Show when={props.enabledBy}>
+            {(record) => {
+              const enabledBy = record()
+              return (
+                <span
+                  class="mt-1 flex items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground"
+                  title={`Enabled by ${enabledBy.by} on ${new Date(enabledBy.at).toLocaleString()} after the user asked for it in conversation #${enabledBy.conversation} (entry #${enabledBy.request})`}
+                >
+                  <BotIcon class="size-3 shrink-0" />
+                  enabled by {enabledBy.by} · {enabledAt.format(new Date(enabledBy.at))}
+                </span>
+              )
+            }}
+          </Show>
         </Button>
         <Show when={!extension().core}>
           <span class="mt-0.5">
@@ -575,7 +594,7 @@ export function ExtensionsPanel() {
 }
 
 function ExtensionList(props: { system: SystemInfo }) {
-  const { line, replaces } = useDescribed()
+  const { line, replaces, enabledBy } = useDescribed()
   const [chosen, setChosen] = createSignal<Scope>()
   const [savedOpenRows, setSavedOpenRows] = useExtensionUiState<string[]>('open', [])
   const [pending, setPending] = createSignal<Record<string, boolean>>({})
@@ -716,6 +735,7 @@ function ExtensionList(props: { system: SystemInfo }) {
                     extension={extension()}
                     line={line(extension().name, extension().source)}
                     local={local()}
+                    enabledBy={enabledBy(extension().name)}
                     note={notes()[extension().name]}
                     onOpen={(open) => {
                       const name = extension().name

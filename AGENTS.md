@@ -47,6 +47,16 @@ and report, never push. Never force-push, rewrite history or push secrets. This 
 repositories, releases, publishing, deployments or GitHub issue/PR changes. A rejected push or remote advancement:
 see [integration details](docs/worktrees.md#standing-permission-to-push-this-repository).
 
+## Agent-written project settings
+
+One settings write is agent-callable: `manager/enableProjectExtension` turns on a project extension (a folder in the
+project's `.ultimate/extensions`) only when the folder is tracked in the project's target branch — landed through a
+branch, not just present in a worktree — and the user asked for it in the conversation record: a typed message or a
+card answer naming it, in the calling conversation or up the owning chain (a subagent's parent). It records the
+project setup decision only while it is undecided, saves through the project's `.ultimate/settings.json` like the
+user's switch, and writes who and when to `<home>/extension-records.json`, shown on the extension's row. Every other
+settings and trust write stays user-only. Details: `extensions/manager/README.md`.
+
 ## Conventions
 
 - Commits made through Ultimate's `bash` tool carry an `Ultimate-Conversation: <id>` trailer.

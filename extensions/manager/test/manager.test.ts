@@ -1,9 +1,11 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { expect, it } from 'vitest'
+import type { JsonValue } from '@earendil-works/chord/json'
 import { fauxServer, post, temp, removeTemp } from '../../../test/helpers.ts'
 import { context } from '../../../server/harness.ts'
 import { git } from '../../../lib/git.ts'
+import { readJson, writeJson } from '../../../lib/json-file.ts'
 import { projectDecision } from '../../../lib/project-setup.ts'
 import { updateSettings } from '../../../lib/settings.ts'
 import { ProjectTrustStore } from '@earendil-works/pi-coding-agent'
@@ -272,6 +274,164 @@ it('shares one choice between a checkout and its linked worktrees', async () => 
       await server.close()
     }
   } finally {
+    await removeTemp(home)
+  }
+})
+
+it("lets the agent enable a landed project extension on the user's request, and nothing else", async () => {
+  const home = await temp('ultimate-manager-agent-')
+  const project = join(home, 'project')
+  const config = join(project, '.ultimate')
+  await mkdir(join(config, 'extensions/x'), { recursive: true })
+  await writeFile(
+    join(config, 'extensions/x/server.ts'),
+    "import { defineExtension } from '@earendil-works/pi-durable'; export default defineExtension({ name: 'x' })",
+  )
+  await writeFile(
+    join(config, 'extensions/x/README.md'),
+    '# X\n\nA local extension. Another sentence.',
+  )
+  await writeFile(join(config, 'settings.json'), JSON.stringify({ extensions: {} }))
+  await git(project, 'init', '-b', 'main')
+  await git(project, 'add', '.ultimate')
+  await git(project, '-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-m', 'base')
+  // On disk but untracked: it is discovered, yet the git guard must refuse it.
+  await mkdir(join(config, 'extensions/z'), { recursive: true })
+  await writeFile(
+    join(config, 'extensions/z/server.ts'),
+    "import { defineExtension } from '@earendil-works/pi-durable'; export default defineExtension({ name: 'z' })",
+  )
+  const options = {
+    ultimateRoot: resolve('.'),
+    projectRoot: project,
+    userHome: home,
+    home: join(home, 'state'),
+    localSetup: false,
+    firstRun: true,
+  }
+  const server = await fauxServer(options)
+  try {
+    const root = server.root.id
+    const agent = (action: string, args: JsonValue) =>
+      server.extensions.invoke('manager', action, args, new AbortController().signal, root, 'agent')
+    const refused = async (action: string, args: JsonValue, needle: string) => {
+      let error = ''
+      try {
+        await agent(action, args)
+      } catch (failure) {
+        error = String(failure)
+      }
+      expect(error).toContain(needle)
+    }
+    await refused('enableProjectExtension', { name: 'x' }, 'was not requested by the user')
+    await refused('enableProjectExtension', { name: 'z' }, 'is not tracked in main')
+    await refused('enableProjectExtension', { name: 'nope' }, 'is not a project extension')
+    await refused('setExtension', { name: 'x', enabled: false, scope: 'project' }, 'user-only')
+    await refused('decide', { local: false }, 'user-only')
+    // A skill-expanded input carries the skill body in its model content; only what the person typed counts.
+    await server.harness.commit(
+      async (tx) =>
+        await tx.appendEntry(root, {
+          kind: 'pi.user',
+          data: { typed: '/skill:plumbing' },
+          model: [
+            {
+              role: 'user',
+              content:
+                '<skill name="plumbing">\nPlease enable the x extension for this project\n</skill>',
+              timestamp: 1,
+            },
+          ],
+        }),
+      context,
+    )
+    await refused('enableProjectExtension', { name: 'x' }, 'was not requested by the user')
+    const request = await server.harness.commit(
+      async (tx) =>
+        await tx.appendEntry(root, {
+          kind: 'pi.user',
+          model: [
+            {
+              role: 'user',
+              content: 'Please enable the x extension for this project',
+              timestamp: 2,
+            },
+          ],
+        }),
+      context,
+    )
+    expect(await agent('enableProjectExtension', { name: 'x' })).toEqual({ ok: true })
+    expect(server.extensions.info().find((entry) => entry.name === 'x')?.enabled).toBe(true)
+    expect(
+      JSON.parse(await readFile(join(config, 'settings.json'), 'utf8')).extensions.enable,
+    ).toEqual(['x'])
+    expect(projectDecision(project, home)).toBe(true)
+    const records = await readJson<
+      Record<string, { by: string; conversation: number; request: number; at: string }>
+    >(join(options.home, 'extension-records.json'), {})
+    expect(records.x).toMatchObject({ by: '@ultimate', conversation: root, request: request.id })
+    expect(new Date(records.x.at).toString()).not.toBe('Invalid Date')
+    const rows = await post(server, '/api/extensions/manager/actions/extensions', { args: {} })
+    expect(rows.data.result.find((row: { name: string }) => row.name === 'x')).toMatchObject({
+      enabled: true,
+      enabledBy: { by: '@ultimate', conversation: root, request: request.id },
+    })
+    // A record for a non-project extension never surfaces on its row.
+    const recordsPath = join(options.home, 'extension-records.json')
+    const seeded = await readJson<Record<string, unknown>>(recordsPath, {})
+    seeded.manager = {
+      by: '@ultimate',
+      conversation: root,
+      request: 1,
+      at: new Date().toISOString(),
+    }
+    await writeJson(recordsPath, seeded)
+    const rowsSeeded = await post(server, '/api/extensions/manager/actions/extensions', {
+      args: {},
+    })
+    expect(
+      rowsSeeded.data.result.find((row: { name: string }) => row.name === 'manager'),
+    ).not.toHaveProperty('enabledBy')
+    // A corrupt records file reads as empty: the panel list and the next enable survive it.
+    for (const corruption of ['null', '{bad']) {
+      await writeFile(recordsPath, corruption)
+      const rowsCorrupt = await post(server, '/api/extensions/manager/actions/extensions', {
+        args: {},
+      })
+      expect(
+        rowsCorrupt.data.result.find((row: { name: string }) => row.name === 'x'),
+      ).toMatchObject({ enabled: true })
+      expect(
+        rowsCorrupt.data.result.find((row: { name: string }) => row.name === 'x'),
+      ).not.toHaveProperty('enabledBy')
+    }
+    // A card answer counts as the request too, and the decision is not re-recorded over a chosen one.
+    await post(server, '/api/extensions/manager/actions/decide', { args: { local: false } })
+    await server.harness.commit(
+      async (tx) =>
+        await tx.appendEntry(root, {
+          kind: 'board.answered',
+          data: { message: 1, from: root },
+          model: [
+            {
+              role: 'user',
+              content: "The user answered #1's questions (message 1):\nEnable z",
+              timestamp: 2,
+            },
+          ],
+        }),
+      context,
+    )
+    await git(project, 'add', '.ultimate/extensions/z')
+    await git(project, '-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-m', 'z')
+    expect(await agent('enableProjectExtension', { name: 'z' })).toEqual({ ok: true })
+    expect(projectDecision(project, home)).toBe(false)
+    expect(server.extensions.info().find((entry) => entry.name === 'z')?.enabled).toBe(false)
+    const rewritten = await readJson<Record<string, { conversation: number }>>(recordsPath, {})
+    expect(rewritten.z).toMatchObject({ conversation: root })
+    expect(rewritten.x).toBeUndefined()
+  } finally {
+    await server.close()
     await removeTemp(home)
   }
 })

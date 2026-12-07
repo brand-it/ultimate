@@ -8,12 +8,23 @@ import type { ExtensionInfo } from '../../shared/protocol.ts'
 /** The project's own `.ultimate` setup: whether it has any, the user's decision on it (null: undecided), its README. */
 export type ProjectSetup = { config: boolean; decision: boolean | null; readme?: string }
 
+/** Who enabled a project extension through the agent path, as the panel shows it on the row. */
+export type EnabledBy = {
+  /** The calling conversation's title, e.g. `@ultimate`. */
+  by: string
+  conversation: number
+  /** The user entry that asked for it. */
+  request: number
+  at: string
+}
+
 /** One extension as the Extensions panel lists it; `readme` is the first sentence of its README. */
 export type Described = Pick<
   ExtensionInfo,
   'name' | 'source' | 'replaces' | 'enabled' | 'layer'
 > & {
   readme: string
+  enabledBy?: EnabledBy
 }
 
 /** What the Extensions panel shows when a row opens: the contract and the dependencies the catalogue knows of. */
@@ -29,7 +40,7 @@ export type ExtensionDetails = {
   events: string[]
 }
 
-/** No arguments → every installed extension with its source, state and README line. */
+/** No arguments → every installed extension with its source, state, README line and agent enablement. */
 export const ExtensionsAction = actionRef<null, Described[]>('manager', 'extensions')
 /** `{ name }` → the loaded extension's contract summary, catalogue entries and events. */
 export const DetailsAction = actionRef<{ name: string }, ExtensionDetails>('manager', 'details')
@@ -50,4 +61,13 @@ export const SetExtensionAction = actionRef<
 export const AdoptProjectSetupAction = actionRef<null, { ok: boolean }>(
   'manager',
   'adoptProjectSetup',
+)
+/**
+ * `{ name }` → `{ ok }`: agents only, the one settings write they may make. Turns on a project extension in the
+ * project's settings when its folder is tracked in the project's target branch and the user asked for it in the
+ * calling conversation (or an owning ancestor's); records the undecided project setup decision, and who and when.
+ */
+export const EnableProjectExtensionAction = actionRef<{ name: string }, { ok: boolean }>(
+  'manager',
+  'enableProjectExtension',
 )
