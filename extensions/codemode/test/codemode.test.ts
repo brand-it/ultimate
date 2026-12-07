@@ -159,6 +159,35 @@ it('names the fix when a script describes an unknown tool', async () => {
   )
 })
 
+it('names the fix when a script calls a top-level global through tools', async () => {
+  const { server } = await fixture()
+  const global = await run(server, `return await tools.searchTools('entries');`)
+  expect(global.data.isError).toBe(true)
+  expect(global.output).toContain('tools.searchTools does not exist')
+  expect(global.output).toContain('searchTools is a top-level global in this script, not a tool')
+  expect(global.output).toContain('not through tools')
+})
+
+it('names the fix when a script calls codemode through tools', async () => {
+  const { server } = await fixture()
+  const nested = await run(server, `return await tools.codemode({ code: 'return 1' });`)
+  expect(nested.data.isError).toBe(true)
+  expect(nested.output).toContain('tools.codemode does not exist')
+  expect(nested.output).toContain('codemode is the tool running this script')
+  expect(nested.output).toContain('no nested codemode')
+})
+
+it('names the identifier a script shadows that collides with a script parameter', async () => {
+  const { server } = await fixture()
+  const shadow = await run(server, `const tools = 5;\nreturn 1`)
+  expect(shadow.data.isError).toBe(true)
+  expect(shadow.output).toContain('redefinition of parameter name')
+  expect(shadow.output).toContain('named `tools` collides')
+  const shadowConsole = await run(server, `let console = 1;\nreturn 1`)
+  expect(shadowConsole.data.isError).toBe(true)
+  expect(shadowConsole.output).toContain('named `console` collides')
+})
+
 it('keeps codemode guidance without repeating top-level tool schemas', async () => {
   const { server } = await fixture()
   const agent = await server.root.agent(context)
@@ -170,6 +199,8 @@ it('keeps codemode guidance without repeating top-level tool schemas', async () 
   )
   expect(text).toContain('filter to concise findings')
   expect(text).toContain('act on them through tools.action({extension, action, args})')
+  expect(text).toContain('never as `tools.<name>`')
+  expect(text).toContain('`codemode` itself is not a tool')
   expect(text).toContain('at most 1000 models.classify/generateImages calls')
   expect(text).not.toContain('jev-1.14.0')
   expect(text).toContain('ultimate.entries(conversationId, options?) — conversation history')

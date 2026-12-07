@@ -34,6 +34,7 @@ minimumReleaseAgeExclude:
 # Pi upstream: @earendil-works/pi-durable@1.7.0 dist/env/node.js — NodeExecutionEnv takes a spawn option (lib/spawn.ts starts processes from a small helper). Drop when Pi Durable lets an environment choose how it starts processes.
 # Pi upstream: @earendil-works/pi-durable@1.7.0 dist/harness/compaction.js: a compaction summary may use the model's output limit, as pi-coding-agent's has since pi #9512, instead of 0.8 × reserveTokens, which reasoning used up. Drop when Pi Durable sizes summaries the same way.
 # Pi upstream: @earendil-works/pi-durable@1.7.0 dist/harness/scheduler.js, dist/harness/tool.js, dist/types.d.ts — HookRunner.each passes each handler's extension name, and a beforeTool hook that throws blocks the call with a message naming that extension instead of the bare error. Drop when Pi Durable names the extension.
+# Pi upstream: @earendil-works/pi-codemode@1.7.0 dist/runtime/prelude-source.js, dist/runtime/vm.js — a `tools.<name>` for a top-level global (or `codemode`) names the global and says to call it directly instead of the generic "does not exist" hint, and a top-level `const`/`let`/`class` that shadows the script's `tools`/`console` parameter names the colliding identifier in its SyntaxError. Drop when Pi names these in its sandbox errors.
 # patches/@earendil-works__chord@1.7.0.patch and patches/@earendil-works__pi-durable@1.7.0.patch: pnpm errors when a versioned patch no longer matches.
 # Pi upstream: @earendil-works/pi-ai@1.7.0 dist/api/constrained-sampling.js — getGrammarToolInput replays a recorded grammar tool call without its string input as its JSON instead of throwing, which failed every later request of the conversation. Drop when upstream replays such calls.
 # Pi upstream: @earendil-works/pi-coding-agent@1.7.0 dist/core/model-runtime.js — ModelRuntime.create() passes an authContext option to createModels, so provider keys in Ultimate's Secrets resolve like environment variables (lib/secrets.ts secretsAuthContext). Drop when upstream accepts an authContext.
@@ -59,5 +60,6 @@ patchedDependencies:
   '@earendil-works/chord@1.7.0': patches/@earendil-works__chord@1.7.0.patch
   '@earendil-works/pi-ai@1.7.0': patches/@earendil-works__pi-ai@1.7.0.patch
   '@earendil-works/pi-claude-code@0.1.0': patches/@earendil-works__pi-claude-code@0.1.0.patch
+  '@earendil-works/pi-codemode@1.7.0': patches/@earendil-works__pi-codemode@1.7.0.patch
   '@earendil-works/pi-coding-agent@1.7.0': patches/@earendil-works__pi-coding-agent@1.7.0.patch
   '@earendil-works/pi-durable@1.7.0': patches/@earendil-works__pi-durable@1.7.0.patch

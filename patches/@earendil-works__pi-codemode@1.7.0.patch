@@ -1,0 +1,93 @@
+diff --git a/dist/runtime/prelude-source.js b/dist/runtime/prelude-source.js
+index 213310de09005c192ed5c781e077e12a6b45f8ba..967c39f2aa44b9da048baa79c6ce4100c5390af2 100644
+--- a/dist/runtime/prelude-source.js
++++ b/dist/runtime/prelude-source.js
+@@ -226,12 +226,16 @@ export const PRELUDE_SOURCE = `(function (bridge, toolsJson, globalsJson, storeJ
+ 	// Reading a member that does not exist throws an error that names the close matches, instead of
+ 	// a later "not a function". \`in\` checks still work.
+ 	const comparable = (name) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+-	function guard(target, label, names, hint) {
++	function guard(target, label, names, hint, special) {
+ 		return new Proxy(target, {
+ 			get(object, property, receiver) {
+ 				if (typeof property !== "string" || property in object || property in Object.prototype || property === "then" || property === "toJSON") {
+ 					return Reflect.get(object, property, receiver);
+ 				}
++				if (special) {
++					const specific = special(property);
++					if (specific !== undefined) throw new TypeErrorCtor(specific);
++				}
+ 				const wanted = comparable(property);
+ 				const exact = names.filter((name) => comparable(name) === wanted);
+ 				const close = exact.length > 0 ? exact : names.filter((name) => wanted && (comparable(name).includes(wanted) || wanted.includes(comparable(name))));
+@@ -244,11 +248,25 @@ export const PRELUDE_SOURCE = `(function (bridge, toolsJson, globalsJson, storeJ
+ 			},
+ 		});
+ 	}
++	// The identifiers the script sees at top level: the built-ins and the top-level globals. A tools.<name> for one
++	// of them is a global called as a tool, and codemode is the tool running the script, not a tool of it.
++	const topGlobal = new Set(["tools", "ALL_TOOLS", "console", "text", "image", "exit", "store", "load"]);
++	for (const { name } of parse(globalsJson)) {
++		const dot = name.indexOf(".");
++		topGlobal.add(dot === -1 ? name : name.slice(0, dot));
++	}
+ 	const toolsProxy = guard(
+ 		tools,
+ 		"tools",
+ 		allTools.map((tool) => tool.name),
+ 		"ALL_TOOLS lists every tool; searchTools(query) finds tools by topic.",
++		(property) => {
++			if (property === "codemode")
++				return "tools.codemode does not exist: codemode is the tool running this script, not a tool of it; there is no nested codemode. Call the other tools as tools.<name>(args) and the top-level globals directly.";
++			if (topGlobal.has(property))
++				return "tools." + property + " does not exist: " + property + " is a top-level global in this script, not a tool. Call it directly (" + property + "(...)), not through tools.";
++			return undefined;
++		},
+ 	);
+ 
+ 	const namespaces = new Map();
+diff --git a/dist/runtime/vm.js b/dist/runtime/vm.js
+index 929527b976f8dc2b344b595f0dd87ac4af1874e9..5396173b0f6fbbba3e1cc9701f8bef896d525ae8 100644
+--- a/dist/runtime/vm.js
++++ b/dist/runtime/vm.js
+@@ -114,6 +114,31 @@ function describeException(error) {
+     const stack = error.stack?.trimEnd();
+     return JSON.stringify({ name: error.name, message: error.message, stack: stack ? `${head}\n${stack}` : head });
+ }
++/**
++ * The script body is wrapped as `(async (tools, console) => {...})`, so a top-level `const`/`let`/`class` named
++ * `tools` or `console` is a SyntaxError that QuickJS reports without naming the identifier. Name the parameter the
++ * script shadowed by recompiling with each renamed: the one whose rename lets the body compile was the collision.
++ */
++function shadowedParameter(error, code, vm) {
++    if (error.name !== "SyntaxError" || !error.message?.includes("redefinition of parameter name"))
++        return undefined;
++    const culprit = ["tools", "console"].find((param) => {
++        const wrapper = param === "tools"
++            ? `(async (__tools, console) => {${code}\n})`
++            : `(async (tools, __console) => {${code}\n})`;
++        try {
++            vm.evalCode(wrapper, "codemode.js");
++            return true;
++        }
++        catch {
++            return false;
++        }
++    });
++    if (culprit === undefined)
++        return undefined;
++    const message = `${error.message} — the script body is wrapped as an async function with parameters \`tools\` and \`console\`; a top-level \`const\`/\`let\`/\`class\` named \`${culprit}\` collides with that parameter. Rename the variable: \`${culprit}\` is already provided by the sandbox.`;
++    return { name: error.name, message, stack: error.stack };
++}
+ /** Promise jobs run between two `shouldInterrupt` polls while draining the job queue. */
+ const JOBS_PER_POLL = 50;
+ function crashMessage(error) {
+@@ -276,7 +301,7 @@ export async function startVm(options) {
+         catch (error) {
+             if (!(error instanceof JSException))
+                 throw error;
+-            post({ type: "done", ok: false, error: describeException(error) });
++            post({ type: "done", ok: false, error: describeException(shadowedParameter(error, data.code, vm) ?? error) });
+             return session;
+         }
+         vm.callFunction(run, api, fn).dispose();

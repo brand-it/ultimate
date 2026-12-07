@@ -687,6 +687,7 @@ export default function codemode(host: ExtensionHost) {
             ' Only text(), image() and return values enter context; filter to concise findings.' +
             ' Discover extension contracts with ultimate.apis() and read one with ultimate.api(name); act on them through tools.action({extension, action, args}).' +
             ' A subagent started from a script runs in the background; wait for it at top level.',
+          "The script's top-level globals — `text`, `image`, `console`, `store`, `load`, `models`, `searchTools`, `describeTool`, `describeNamespace`, `ALL_TOOLS`, and the `ultimate.*` helpers — are called directly, never as `tools.<name>`; everything else is a tool, `await tools.<name>(args)`. `codemode` itself is not a tool: it is the tool running the script, and there is no nested codemode.",
           `A script makes at most ${MAX_MODEL_CALLS} models.classify/generateImages calls; its result ends with a usage line. A script resumes after a restart; keep long-run progress with store() so a later call can continue.`,
           `Read-only introspection globals (each result is journaled):\n${reference}\nFull signatures: \`${join(host.ultimateRoot, 'extensions/codemode/README.md')}\` (Introspection).`,
           sameTools,
