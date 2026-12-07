@@ -43,7 +43,7 @@ it('keeps a hand-set fallback when an unrelated family field is saved', async ()
     unpin: [],
   }
   await saveFamilies(host, payload)
-  // The save writes the project's layer with only its overrides; the fallback lives in the user layer and must
+  // The save writes the project's layer with only its overrides; the fallback lives in the recent layer and must
   // survive the merge.
   const merged = await readFamilies(userHome, projectRoot)
   expect(merged.families.default).toMatchObject({ thinking: 'high', fallback: 'local' })
