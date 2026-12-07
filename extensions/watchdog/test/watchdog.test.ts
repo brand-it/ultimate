@@ -1,11 +1,14 @@
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type {
   ConversationId,
   EntryId,
   EntryRecord,
   Task,
   ToolExecutionApi,
+  Tx,
 } from '@earendil-works/pi-durable'
-import { apis, openers, until, createTestExtensionHost } from '../../../test/helpers.ts'
+import { apis, openers, temp, until, createTestExtensionHost } from '../../../test/helpers.ts'
 import { BACKGROUND_CONTEXT as context, awaitWithContext } from '@earendil-works/chord/context'
 import { createModels } from '@earendil-works/pi-ai/models'
 import { obj } from '@earendil-works/pi-schema'
@@ -16,6 +19,7 @@ import {
 } from '@earendil-works/pi-ai/providers/faux'
 import type { FauxResponseFactory } from '@earendil-works/pi-ai/providers/faux'
 import {
+  AgentDoc,
   configure,
   createRegistry,
   defineDoc,
@@ -37,6 +41,8 @@ import subagents from '../../subagents/server.ts'
 import { Workspaces } from '../../workspaces/workspaces.ts'
 import { concludedIn } from '../../conversations/projection.ts'
 import { Metadata } from '../../../server/metadata.ts'
+import { Family, NetworkFallback } from '../../models/api.ts'
+import { Original, restoreOriginal, switchToFallback } from '../../models/network-fallback.ts'
 
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => {
@@ -75,7 +81,26 @@ async function fixture(
   let now = 1_000_000
   const registry = createRegistry()
   const models = createModels()
-  const faux = fauxProvider()
+  const faux = fauxProvider({
+    models: [
+      {
+        id: 'faux-1',
+        name: 'Faux One',
+        reasoning: false,
+        input: ['text'],
+        contextWindow: 128000,
+        maxTokens: 4096,
+      },
+      {
+        id: 'faux-2',
+        name: 'Faux Two',
+        reasoning: false,
+        input: ['text'],
+        contextWindow: 128000,
+        maxTokens: 4096,
+      },
+    ],
+  })
   models.setProvider(faux.provider)
   const route: FauxResponseFactory = (...args) => {
     faux.appendResponses([route])
@@ -87,6 +112,20 @@ async function fixture(
   const options = { models, registry, now: () => now, settings: { retry: { maxRetries: 0 } } }
   let harness = await Harness.open(storage, options, context)
   const root = await harness.root(context, { agent: { model } })
+  const userHome = await temp('ultimate-watchdog-home-')
+  await mkdir(join(userHome, '.ultimate'), { recursive: true })
+  await writeFile(
+    join(userHome, '.ultimate/model-families.json'),
+    JSON.stringify({
+      recent: {
+        families: {
+          default: { model: 'faux/faux-1', thinking: 'medium', fallback: 'local' },
+          local: { model: 'faux/faux-2' },
+        },
+      },
+    }),
+  )
+  const projectRoot = await temp('ultimate-watchdog-project-')
   const lifecycle = openers()
   const notices: string[] = []
   const services = apis()
@@ -98,8 +137,19 @@ async function fixture(
     metadata: Metadata,
     notice: (text: string) => notices.push(text),
     onOpen: lifecycle.onOpen,
+    userHome,
+    projectRoot,
+    modelRuntime: {
+      getAvailableSnapshot: () => faux.models,
+      getModel: (provider: string, modelId: string) => models.getModel(provider, modelId),
+    },
     scanSubmissions: (...args: Parameters<MemoryStorage['scanSubmissions']>) =>
       storage.scanSubmissions(...args),
+  })
+  services.provided.set(NetworkFallback.name, {
+    switch: (tx: Tx, id: ConversationId, message: string) =>
+      switchToFallback(host, tx, id, message),
+    restore: (tx: Tx, id: ConversationId) => restoreOriginal(tx, id),
   })
   const subagentsHost = {
     ...host,
@@ -656,6 +706,38 @@ it.each(['retry', 'report'] as const)(
     )
   },
 )
+
+it('switches a run to its family fallback on a network failure, and restores it when the run ends', async () => {
+  const f = await fixture((transcript) =>
+    inputText(transcript) === 'fail'
+      ? error('fetch failed: getaddrinfo EAI_AGAIN spark.local')
+      : fauxAssistantMessage('ok'),
+  )
+  const branch = await f.conversation('Unreachable')
+  await (await f.submit(branch, 'fail')).wait(context)
+  await f.sleeping()
+  // The run is on the fallback family while the watchdog sleeps for its retry.
+  expect((await f.harness.snapshot(AgentDoc, branch, context))?.model).toEqual({
+    provider: 'faux',
+    modelId: 'faux-2',
+  })
+  expect((await f.harness.snapshot(Family, branch, context))?.name).toBe('local')
+  expect((await f.entries(branch, 'models.fallback'))[0].data).toEqual({
+    from: 'faux/faux-1',
+    to: 'faux/faux-2',
+    reason: 'network',
+    family: 'local',
+    code: 'EAI_AGAIN',
+  })
+  // The retry runs on the fallback and completes: the original model comes back.
+  f.advance(60_000)
+  await until(
+    async () => (await f.harness.snapshot(AgentDoc, branch, context))?.model?.modelId === 'faux-1',
+  )
+  await f.harness.waitForIdle(context)
+  expect((await f.harness.snapshot(Family, branch, context))?.name).toBeNull()
+  expect((await f.harness.snapshot(Original, branch, context))?.model).toBeUndefined()
+})
 
 it('recognizes pi-ai retryable errors, and leaves a conversation that somebody resumed alone', async () => {
   const f = await fixture((transcript) => {

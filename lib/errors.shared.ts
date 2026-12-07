@@ -6,6 +6,9 @@ export function errnoCode(error: unknown): string | undefined {
 
 export const isMissing = (error: unknown) => errnoCode(error) === 'ENOENT'
 
+export const networkErrorCode = (message: string) =>
+  /(?<![a-z0-9_])(EAI_AGAIN|ENOTFOUND|ETIMEDOUT|ECONNREFUSED)(?![a-z0-9_])/.exec(message)?.[1]
+
 export const isNoProcess = (error: unknown) => errnoCode(error) === 'ESRCH'
 
 export const isPermissionDenied = (error: unknown) => errnoCode(error) === 'EPERM'

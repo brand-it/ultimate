@@ -12,7 +12,7 @@ import {
 } from '@earendil-works/pi-durable'
 import type { ActionContext } from '../../server/actions.ts'
 import type { ExtensionHost } from '../../server/extensions.ts'
-import { Family, LoginChanged } from './api.ts'
+import { Family, LoginChanged, NetworkFallback } from './api.ts'
 import { implementAction } from '../../lib/actions.ts'
 import type { ActionInput } from '../../lib/actions.ts'
 import {
@@ -31,6 +31,7 @@ import type { SaveFamilies } from './refs.ts'
 import { DEFAULT_FAMILY } from '../../lib/families.shared.ts'
 import { familiesView, saveFamilies, setDefault } from './families.ts'
 import { checkLogin, fallback, loginChecks as newLoginChecks } from './fallback.ts'
+import { restoreOriginal, switchToFallback, Original } from './network-fallback.ts'
 import { inProcess } from '../../lib/errors.shared.ts'
 import { checkpointEvery } from '../../shared/checkpoint.ts'
 
@@ -57,7 +58,7 @@ export const Logins = defineDoc<{ flows: Record<string, LoginFlow> }>({
   fork: 'initial',
   initial: () => ({ flows: {} }),
 })
-export const docs = [Logins, Family]
+export const docs = [Logins, Family, Original]
 
 interface ProcessLocalLoginFlow {
   controller: AbortController
@@ -262,6 +263,10 @@ export const actions = {
 export default function models(host: ExtensionHost) {
   const live = liveFlows(host)
   const loginChecks = host.resource('models.login-checks', newLoginChecks)
+  host.implement(NetworkFallback, {
+    switch: (tx, id, error) => switchToFallback(host, tx, id, error),
+    restore: (tx, id) => restoreOriginal(tx, id),
+  })
   host.onOpen(async () => {
     await host.harness().commit(async (tx) => {
       const { flows } = await tx.doc(Logins, ROOT_CONVERSATION_ID)

@@ -2,7 +2,12 @@ import type { ModelThinkingLevel } from '@earendil-works/pi-ai'
 
 export type ModelRef = { provider: string; modelId: string }
 
-export type FamilySpec = { model?: string; thinking?: ModelThinkingLevel; color?: string }
+export type FamilySpec = {
+  model?: string
+  thinking?: ModelThinkingLevel
+  color?: string
+  fallback?: string | string[]
+}
 
 export type Families = {
   families: Record<string, FamilySpec & { color: string }>
@@ -74,7 +79,8 @@ export function parseFamilies(value: unknown): {
     if (!isFamilyName(name))
       throw new Error(`modelFamilies.families.${name}: lowercase letters, digits and - only`)
     if (!isObject(spec)) throw new Error(`modelFamilies.families.${name} must be an object`)
-    const { model, thinking, color } = spec
+    const { model, thinking, color, fallback } = spec
+    let fallbackList: string | string[] | undefined
     if (model !== undefined && (typeof model !== 'string' || !isRef(model)))
       throw new Error(`modelFamilies.families.${name}.model must be "provider/id"`)
     if (thinking !== undefined && (typeof thinking !== 'string' || !levels.has(thinking)))
@@ -85,10 +91,23 @@ export function parseFamilies(value: unknown): {
       throw new Error(
         `modelFamilies.families.${name}.color must be one of ${Object.keys(FAMILY_COLORS).join(', ')}`,
       )
+    if (fallback !== undefined) {
+      const list = Array.isArray(fallback) ? fallback : [fallback]
+      if (
+        !list.length ||
+        list.some((family) => typeof family !== 'string' || !isFamilyName(family))
+      )
+        throw new Error(
+          `modelFamilies.families.${name}.fallback must be a family name or an ordered list of them`,
+        )
+      const names = list.filter((family): family is string => typeof family === 'string')
+      fallbackList = Array.isArray(fallback) ? names : names[0]
+    }
     families[name] = {
       ...(model ? { model } : {}),
       ...(thinking ? { thinking: thinking as ModelThinkingLevel } : {}),
       ...(color ? { color } : {}),
+      ...(fallbackList !== undefined ? { fallback: fallbackList } : {}),
     }
   }
   if (value.assign !== undefined && !isObject(value.assign))

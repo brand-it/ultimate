@@ -26,6 +26,7 @@ import { Messages } from '../messages/api.ts'
 import type { Message } from '../messages/api.ts'
 import { ChildFailures, Standing } from '../subagents/api.ts'
 import { Roots, Tally } from '../lineage/api.ts'
+import { NetworkFallback } from '../models/api.ts'
 import { WatchdogApi } from './api.ts'
 import type { ReportedFailure } from './api.ts'
 import type { Failure } from './refs.ts'
@@ -381,6 +382,7 @@ export default function watchdog(host: ExtensionHost) {
           })
           reported.failures.sort((a, b) => b.at - a.at)
           reported.failures.splice(FAILURE_LIMIT)
+          await host.need(NetworkFallback).restore(tx, conversation)
           return terminal
         }, ctx)
       },
@@ -480,6 +482,7 @@ export default function watchdog(host: ExtensionHost) {
       const error = task.state.outcome.error.message
       const { retries, previous } = await continuedFrom(tx, recipient, runInputs)
       const { hint, temporary } = repeatedStall(error, previous) ?? diagnose(error, info.assistant)
+      await host.need(NetworkFallback).switch(tx, child.id, error)
       await tx.createTask(
         Watchdog,
         {
@@ -535,15 +538,29 @@ export default function watchdog(host: ExtensionHost) {
         change.type === 'submission' && failedInput(change.value) ? [change.value] : [],
       )
       for (const change of publication.changes) {
-        if (change.type !== 'task' || !reportable(change.value)) continue
-        recovery = recovery
-          .then(() =>
-            detect(
-              change.value,
-              inputs.filter((input) => input.conversationId === change.value.conversationId),
-            ),
-          )
-          .catch((error: unknown) => host.notice(`Watchdog recovery failed: ${String(error)}`))
+        if (change.type !== 'task') continue
+        const task = change.value
+        if (reportable(task)) {
+          recovery = recovery
+            .then(() =>
+              detect(
+                task,
+                inputs.filter((input) => input.conversationId === task.conversationId),
+              ),
+            )
+            .catch((error: unknown) => host.notice(`Watchdog recovery failed: ${String(error)}`))
+        } else if (
+          task.kind === GenerationTask.definition.name &&
+          task.state.status === 'terminal' &&
+          task.state.outcome.status !== 'failed'
+        ) {
+          const id = task.conversationId
+          recovery = recovery
+            .then(() =>
+              host.harness().commit((tx) => host.need(NetworkFallback).restore(tx, id), context),
+            )
+            .catch((error: unknown) => host.notice(`Watchdog recovery failed: ${String(error)}`))
+        }
       }
     })
     opened.defer(async () => {

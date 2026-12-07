@@ -46,6 +46,24 @@ it('merges the project over the user over the built-ins, field by field', () => 
   expect(() => parseFamilies({ families: { Bad: {} } })).toThrow('lowercase')
 })
 
+it('parses a family fallback as a name or an ordered list, and merges it field by field', () => {
+  expect(
+    parseFamilies({ families: { default: { fallback: 'local' } } }).families.default.fallback,
+  ).toBe('local')
+  expect(
+    parseFamilies({ families: { default: { fallback: ['local', 'tiny'] } } }).families.default
+      .fallback,
+  ).toEqual(['local', 'tiny'])
+  expect(() => parseFamilies({ families: { default: { fallback: 1 } } })).toThrow('fallback')
+  expect(() => parseFamilies({ families: { default: { fallback: ['Bad'] } } })).toThrow('fallback')
+  expect(() => parseFamilies({ families: { default: { fallback: [] } } })).toThrow('fallback')
+  const merged = families(
+    { families: { default: { fallback: 'local' } } },
+    { families: { default: { fallback: ['tiny'] } } },
+  )
+  expect(merged.families.default.fallback).toEqual(['tiny'])
+})
+
 it("keeps each project's families and starts a project without its own from the first save", async () => {
   const userHome = await temp('ultimate-families-')
   const [a, b, c] = ['a', 'b', 'c'].map((name) => join(userHome, name))

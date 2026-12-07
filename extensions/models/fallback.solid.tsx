@@ -7,7 +7,7 @@ import { FallbackEntry } from './entries.shared.ts'
 import type { Fallback } from './refs.ts'
 import { dialogs, openLogin, openPicker } from './state.web.ts'
 
-const switchedTo: Record<Exclude<Fallback['reason'], 'none'>, string> = {
+const switchedTo: Record<Exclude<Fallback['reason'], 'none' | 'network'>, string> = {
   same: 'the same model through another login',
   pin: 'the model its agent definition pins',
   default: 'the default model',
@@ -18,6 +18,8 @@ const providerOf = (data: Fallback) => data.from.split('/')[0]
 function explanation(data: Fallback) {
   const provider = providerOf(data)
   const { reason } = data
+  if (reason === 'network')
+    return `${provider} was unreachable (${data.code}), so this conversation now runs on ${data.to} (family ${data.family}) for the rest of this run.`
   return reason !== 'none'
     ? `${provider} has no login here, so this conversation now runs on ${switchedTo[reason]}.`
     : `${provider} has no login here, and no subscription login can take over, so this conversation keeps its model and its requests fail until you log in to ${provider}.`
@@ -71,23 +73,26 @@ export function FellBack(props: SolidEntryProps) {
                 variant={null}
               >
                 Pick another
-              </Button>{' '}
-              or{' '}
-              <Button
-                aria-label={`Log in to ${providerOf(data())}${suffix()}`}
-                class="inline text-[13px] font-normal text-foreground hover:underline"
-                onClick={() =>
-                  openLogin({
-                    conversationId: props.entry.conversationId,
-                    close: () => setPicker(false),
-                    open: () => setLogin(true),
-                  })
-                }
-                size={null}
-                variant={null}
-              >
-                log in
               </Button>
+              <Show when={data().reason !== 'network'}>
+                {' '}
+                or{' '}
+                <Button
+                  aria-label={`Log in to ${providerOf(data())}${suffix()}`}
+                  class="inline text-[13px] font-normal text-foreground hover:underline"
+                  onClick={() =>
+                    openLogin({
+                      conversationId: props.entry.conversationId,
+                      close: () => setPicker(false),
+                      open: () => setLogin(true),
+                    })
+                  }
+                  size={null}
+                  variant={null}
+                >
+                  log in
+                </Button>
+              </Show>
               .
             </p>
           </div>

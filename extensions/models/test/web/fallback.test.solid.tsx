@@ -32,3 +32,27 @@ it('opens the model picker for the fallback entry’s conversation', async () =>
   expect(store.getState().ui.dialogs[dialogs.picker]).toBe(true)
   expect(pickerTarget.get()).toBe(conversationId)
 })
+
+it('explains a network fallback by its family and offers no login', () => {
+  const entry = {
+    conversationId: parseConversationId(18),
+    kind: 'models.fallback',
+    data: {
+      from: 'spark-llama/qwen38-27b-nvfp4',
+      to: 'local-llama/qwen3.8-27b-q5_k_m',
+      reason: 'network',
+      family: 'local-llama',
+      code: 'EAI_AGAIN',
+    },
+  } as unknown as EntryRecord
+  const Fallback = models.entries?.['models.fallback'] as Component<SolidEntryProps>
+  renderSolid(() => <Fallback core={null} entry={entry} />)
+  flush()
+  const text = document.body.textContent ?? ''
+  expect(text).toContain('spark-llama was unreachable (EAI_AGAIN)')
+  expect(text).toContain('family local-llama')
+  expect(text).toContain('for the rest of this run')
+  const controls = agent.snapshot().filter((control) => !control.offPage)
+  expect(controls.find((control) => control.label === 'Pick another model')).toBeDefined()
+  expect(controls.find((control) => control.label?.startsWith('Log in to'))).toBeUndefined()
+})

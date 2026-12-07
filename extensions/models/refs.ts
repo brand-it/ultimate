@@ -45,8 +45,18 @@ export const RefreshCatalogAction = actionRef<null, { errors: Record<string, str
  * A `models.fallback` entry: the conversation's model (`provider/id`) had no login here, so its next run switched to
  * `to`: the same model on another provider, its definition's pin or the default model. Without `to` nothing could
  * replace it (or only a pay-per-token login could replace a subscription), so it kept its model and needs the user.
+ * With `reason: 'network'` the model was unreachable (`code`), so the run switched to the fallback family (`family`)
+ * for the rest of the run and reverts to its original model when the run ends.
  */
-export type Fallback = { from: string; to?: string; reason: 'same' | 'pin' | 'default' | 'none' }
+export type Fallback = {
+  from: string
+  to?: string
+  reason: 'same' | 'pin' | 'default' | 'none' | 'network'
+  /** The fallback family the run switched to, for `reason: 'network'`. */
+  family?: string
+  /** The network error code (EAI_AGAIN, ENOTFOUND, ETIMEDOUT, ECONNREFUSED), for `reason: 'network'`. */
+  code?: string
+}
 
 /**
  * A login or logout of model provider `provider` completed through Ultimate; react to it to drop what you knew about
@@ -71,6 +81,8 @@ export type FamilyView = {
   /** `provider/id`; unset for a default family that follows Pi's default model (`follows`). */
   model?: string
   thinking?: ModelThinkingLevel
+  /** Another family, or an ordered list of them, to run on when this family's model is unreachable. */
+  fallback?: string | string[]
   /** Pi's default model and thinking, which a default family without its own runs. */
   follows?: string
   followsThinking?: ModelThinkingLevel
@@ -113,7 +125,10 @@ export type FamiliesView = {
 export const FamiliesAction = actionRef<null, FamiliesView>('models', 'families')
 
 export type SaveFamilies = {
-  families: Record<string, { model?: string; thinking?: ModelThinkingLevel; color: string }>
+  families: Record<
+    string,
+    { model?: string; thinking?: ModelThinkingLevel; color: string; fallback?: string | string[] }
+  >
   /** Which family each feature (`summaries`, `preview`) runs on; agents keep theirs in their definitions. */
   assign: Record<string, string>
   /** Features whose user-settings pin (`summaryModel`, `instance.model`) a family replaces. */
