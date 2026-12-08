@@ -31,6 +31,8 @@ the "Summary model…" command, and it applies to the next request. `fastModels`
 user) runs those models on the priority tier through the `fast` extension, at a higher usage rate. `instance.model`
 (`"provider/id"`, project over user, default the previews family's model, the fast family's `openai-codex/gpt-6.1-sol`; `null` turns it off) is the one model every
 agent in a preview (`instance start`) runs on, fast tier included; see `extensions/instance/README.md`.
+`web-search.baseUrl` (http(s) base URL of a SearXNG instance; project over user; read at call time) points the
+`web-search` extension's `web_search` tool at your SearXNG; the extension errors clearly when it is unset.
 `work.memoryMax` (bytes or a cgroup size such as `"12G"`, project over user, default 70% of RAM) caps the memory of
 the bash tool (foreground and background), previews, lander checks and automation scripts when the service runs with a delegated
 cgroup (`Delegate=yes`, `DelegateSubgroup=core`, as `pnpm setup:machine` writes it): each process group gets its own
