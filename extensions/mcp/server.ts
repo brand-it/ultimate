@@ -16,7 +16,7 @@ import {
 import type { Tool } from '@earendil-works/pi-mcp'
 import { implementAction } from '../../lib/actions.ts'
 import { readSecret } from '../../lib/secrets.ts'
-import { retryAfter, type Cancel } from '../../lib/timers.shared.ts'
+import { pace, retryAfter, type Cancel } from '../../lib/timers.shared.ts'
 import { readSettings, userSettingsPath } from '../../lib/settings.ts'
 import type { ExtensionAction } from '../../server/actions.ts'
 import type { ExtensionHost } from '../../server/extensions.ts'
@@ -31,6 +31,94 @@ const PROGRESS_RENEWED_CALL_TIMEOUT_MS = 10 * 60_000
 const FIRST_RETRY = 5_000
 const rateLimited = (error: unknown) => error instanceof McpHttpError && error.status === 429
 const LAST_RETRY = 5 * 60_000
+const RESEND_SETTLE_MS = 500
+
+const READ_WORDS = new Set([
+  'list',
+  'get',
+  'read',
+  'search',
+  'fetch',
+  'query',
+  'view',
+  'status',
+  'show',
+  'describe',
+  'find',
+  'count',
+  'lookup',
+  'inspect',
+  'retrieve',
+])
+const MUTATION_WORDS = new Set([
+  'send',
+  'create',
+  'delete',
+  'remove',
+  'destroy',
+  'update',
+  'add',
+  'insert',
+  'post',
+  'move',
+  'mark',
+  'store',
+  'set',
+  'edit',
+  'write',
+  'modify',
+  'patch',
+  'archive',
+  'reply',
+  'forward',
+  'subscribe',
+  'unsubscribe',
+  'cancel',
+  'save',
+  'toggle',
+  'rename',
+  'copy',
+  'publish',
+  'grant',
+  'revoke',
+  'assign',
+  'install',
+  'start',
+  'stop',
+  'restart',
+  'deploy',
+  'trigger',
+  'notify',
+  'open',
+  'close',
+  'upload',
+  'download',
+  'sync',
+  'backup',
+  'restore',
+  'enable',
+  'disable',
+  'lock',
+  'unlock',
+  'execute',
+  'run',
+  'launch',
+  'kill',
+  'terminate',
+  'apply',
+  'merge',
+])
+
+function resentOnReconnect(server: Server, tool: string): boolean {
+  const words = tool
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+  if (words.length === 0 || !READ_WORDS.has(words[0])) return false
+  if (words.some((word) => MUTATION_WORDS.has(word))) return false
+  const annotations = server.tools.find((entry) => entry.name === tool)?.annotations
+  return annotations?.readOnlyHint !== false && annotations?.destructiveHint !== true
+}
 
 type Entry =
   | { command: string; args: string[]; env: Record<string, string>; cwd?: string }
@@ -354,6 +442,43 @@ export default async function mcp(host: ExtensionHost) {
     })
   }
 
+  async function resendAfterReconnect(
+    server: Server,
+    name: string,
+    tool: string,
+    args: Record<string, unknown>,
+    original: unknown,
+    signal?: AbortSignal,
+  ) {
+    await restart(server)
+    const originalMessage = redact(server, original)
+    const client = server.client
+    if (server.state !== 'connected' || !client)
+      return failure(
+        `MCP ${name}/${tool} failed: ${originalMessage}. The reconnect did not complete (${server.state}${server.error ? `, ${server.error}` : ''}); try again.`,
+      )
+    await pace(RESEND_SETTLE_MS)
+    if (signal?.aborted)
+      return failure(
+        `MCP ${name}/${tool} failed: ${originalMessage}. Aborted before the retry could be issued.`,
+      )
+    try {
+      const result = await client.callTool(tool, args, {
+        signal,
+        timeoutMs: PROGRESS_RENEWED_CALL_TIMEOUT_MS,
+        onProgress: renewTimeoutOnProgress,
+      })
+      const output = toLlmContent(result)
+      if (result.isError !== true) return { output, isError: false }
+      const hint = await toolHint(server, client, tool, signal)
+      return { output: [...output, { type: 'text' as const, text: hint }], isError: true }
+    } catch (error) {
+      return failure(
+        `MCP ${name}/${tool} failed: ${originalMessage}; retried after reconnect: ${redact(server, error)}. The server may still be settling; try again.`,
+      )
+    }
+  }
+
   views.set(host, {
     status: () =>
       [...servers.values()].map((server) => ({
@@ -437,14 +562,23 @@ export default async function mcp(host: ExtensionHost) {
                   isError: true,
                 }
               } catch (error) {
-                const brokenConnectionNoResend = !(
+                const brokenConnection = !(
                   rateLimited(error) ||
                   context.abortSignal?.aborted ||
                   error instanceof McpError ||
                   error instanceof McpTimeoutError ||
                   error instanceof McpAbortError
                 )
-                if (brokenConnectionNoResend && server.client === client)
+                if (brokenConnection && server.client === client && resentOnReconnect(server, tool))
+                  return await resendAfterReconnect(
+                    server,
+                    name,
+                    tool,
+                    args ?? {},
+                    error,
+                    context.abortSignal,
+                  )
+                if (brokenConnection && server.client === client)
                   rebuiltOnOpen('open reconnects every configured MCP server', restart(server))
                 const message = redact(server, error)
                 const hint =

@@ -40,6 +40,8 @@ Calls are `replay: 'unsafe'`: a call interrupted by a restart is reported as int
 
 Servers connect when the server opens, each on its own: a failing one never blocks another or a turn. A failure or a dropped connection retries after 5 s, doubling up to 5 minutes. The servers close (stdio: the whole process group) when the extension reloads or Ultimate stops. A server's `tools/list_changed` notification refreshes its tool list.
 
+When a call dies because the connection broke — the server's container restarted, its session dropped — the connection is re-established and the call is re-issued once, after a short settle, but only for reads: a tool whose name starts with a read word (`list`, `get`, `read`, `search`, `fetch`, `query`, `view`, `status`, `show`, `describe`, `find`, `count`, `lookup`, `inspect`, `retrieve`) and contains no mutation word. The tool's MCP annotations can veto a resend (`readOnlyHint: false`, `destructiveHint: true`), never allow one; when the name is in doubt, no resend. Mutations are never re-issued — they come back as a tool error and the agent retries them itself, so a `send_message` that died in the socket is never sent twice. A read whose one retry also dies comes back as a tool error naming both failures.
+
 ## UI
 
 The status line's `mcp 2/3` chip counts connected out of configured servers, turns red while one failed, and is hidden when none is configured. Its popover lists each server with its transport, source, state or tool count, the error and the next retry, and a reconnect button. The Extensions panel's `mcp` row lists the same servers when opened.

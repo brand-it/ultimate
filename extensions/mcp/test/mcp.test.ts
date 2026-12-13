@@ -118,6 +118,62 @@ async function serve(token: string, tools: object[] = echoTools) {
   return `http://127.0.0.1:${(server.address() as { port: number }).port}/mcp`
 }
 
+/** A Streamable HTTP MCP server that drops the next N `tools/call` requests by destroying the socket —
+ * the shape of a restarted container's dead session — and records every `tools/call` by tool name. */
+async function flakyServe(tools: object[]) {
+  const calls: string[] = []
+  let drop = 0
+  const server = createServer((request, response) => {
+    if (request.method !== 'POST') {
+      response.writeHead(405).end()
+      return
+    }
+    let text = ''
+    request.on('data', (chunk) => (text += chunk))
+    request.on('end', () => {
+      const message = JSON.parse(text)
+      const params = message.params ?? {}
+      if (message.id === undefined) {
+        response.writeHead(202).end()
+        return
+      }
+      if (message.method === 'tools/call') calls.push(params.name)
+      if (message.method === 'tools/call' && drop > 0) {
+        drop--
+        request.socket.destroy()
+        return
+      }
+      const results: Record<string, unknown> = {
+        initialize: {
+          protocolVersion: params.protocolVersion,
+          capabilities: { tools: {} },
+          serverInfo: { name: 'flaky', version: '1.0.0' },
+        },
+        'tools/list': { tools },
+        'tools/call': { content: [{ type: 'text', text: `ok: ${params.name}` }], isError: false },
+      }
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(
+        JSON.stringify({ jsonrpc: '2.0', id: message.id, result: results[message.method] }),
+      )
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  cleanup.push(async () => {
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  return {
+    url: `${base}/mcp`,
+    /** Drop the next `count` tools/call requests. */
+    die: (count = 1) => {
+      drop = count
+    },
+    calls: () => [...calls],
+  }
+}
+
 it('connects configured servers, lists and calls their tools, and isolates a failing one', async () => {
   const root = await temp()
   cleanup.push(() => removeTemp(root))
@@ -327,4 +383,103 @@ it('declares each ${NAME} of the configured servers as a secret, missing until i
 
   await writeSecret(root, 'CF_ACCESS_CLIENT_ID', 'id')
   expect(await list()).toMatchObject([{ name: 'CF_ACCESS_CLIENT_ID', set: true }])
+})
+
+function flakyHost(root: string, url: string) {
+  const closers: (() => Promise<void>)[] = []
+  const host = createTestExtensionHost({
+    userHome: root,
+    projectRoot: root,
+    projectSettings: async () => ({ mcpServers: { mail: { url } } }),
+    onOpen: (callback: () => Promise<void>) => void callback(),
+    onClose: (callback: () => Promise<void>) => closers.push(callback),
+  })
+  cleanup.push(async () => {
+    for (const close of closers) await close()
+  })
+  const status = () => actions.status(null, { host } as never) as unknown as McpServerStatus[]
+  return { host, status }
+}
+
+it('re-issues a read-style call that dies on a broken connection, once, on the fresh connection', async () => {
+  const root = await temp()
+  cleanup.push(() => removeTemp(root))
+  const flaky = await flakyServe([
+    { name: 'list_messages', inputSchema: { type: 'object' } },
+    { name: 'send_message', inputSchema: { type: 'object' } },
+  ])
+  const { host, status } = flakyHost(root, flaky.url)
+  const [tool] = (await mcp(host)).tools!
+  await until(() => status().every((server) => server.state === 'connected'))
+  const run = (args: unknown) =>
+    tool.execute(args as never, {} as never, { abortSignal: new AbortController().signal } as never)
+
+  flaky.die()
+  const result = await run({ server: 'mail', tool: 'list_messages', args: {} })
+  expect(result).toEqual({ output: [{ type: 'text', text: 'ok: list_messages' }], isError: false })
+  // the original died in the socket; exactly one re-issue reached the fresh connection
+  expect(flaky.calls()).toEqual(['list_messages', 'list_messages'])
+})
+
+it('reports a mutation that dies on a broken connection and never re-issues it', async () => {
+  const root = await temp()
+  cleanup.push(() => removeTemp(root))
+  const flaky = await flakyServe([
+    { name: 'list_messages', inputSchema: { type: 'object' } },
+    { name: 'send_message', inputSchema: { type: 'object' } },
+  ])
+  const { host, status } = flakyHost(root, flaky.url)
+  const [tool] = (await mcp(host)).tools!
+  await until(() => status().every((server) => server.state === 'connected'))
+  const run = (args: unknown) =>
+    tool.execute(args as never, {} as never, { abortSignal: new AbortController().signal } as never)
+
+  flaky.die()
+  const result = await run({ server: 'mail', tool: 'send_message', args: {} })
+  expect(result).toMatchObject({ isError: true })
+  expect(JSON.stringify(result)).toContain('MCP mail/send_message failed')
+  // the original reached the socket once; it was never sent again
+  expect(flaky.calls()).toEqual(['send_message'])
+  // the connection recovered in the background, so the agent's own retry now succeeds
+  const retried = await run({ server: 'mail', tool: 'send_message', args: {} })
+  expect(retried).toMatchObject({ isError: false })
+  expect(flaky.calls()).toEqual(['send_message', 'send_message'])
+})
+
+it('surfaces a clear error when a read call dies and its one retry dies too', async () => {
+  const root = await temp()
+  cleanup.push(() => removeTemp(root))
+  const flaky = await flakyServe([{ name: 'list_messages', inputSchema: { type: 'object' } }])
+  const { host, status } = flakyHost(root, flaky.url)
+  const [tool] = (await mcp(host)).tools!
+  await until(() => status().every((server) => server.state === 'connected'))
+  const run = (args: unknown) =>
+    tool.execute(args as never, {} as never, { abortSignal: new AbortController().signal } as never)
+
+  flaky.die(2)
+  const result = await run({ server: 'mail', tool: 'list_messages', args: {} })
+  expect(result).toMatchObject({ isError: true })
+  const text = (result.output as { text: string }[]).map((part) => part.text).join('\n')
+  expect(text).toContain('MCP mail/list_messages failed')
+  expect(text).toContain('retried after reconnect')
+  // original plus exactly one retry; the second retry is never attempted
+  expect(flaky.calls()).toEqual(['list_messages', 'list_messages'])
+})
+
+it('does not re-issue a read-named tool whose annotations say it is not read-only', async () => {
+  const root = await temp()
+  cleanup.push(() => removeTemp(root))
+  const flaky = await flakyServe([
+    { name: 'get_state', inputSchema: { type: 'object' }, annotations: { readOnlyHint: false } },
+  ])
+  const { host, status } = flakyHost(root, flaky.url)
+  const [tool] = (await mcp(host)).tools!
+  await until(() => status().every((server) => server.state === 'connected'))
+  const run = (args: unknown) =>
+    tool.execute(args as never, {} as never, { abortSignal: new AbortController().signal } as never)
+
+  flaky.die()
+  const result = await run({ server: 'mail', tool: 'get_state', args: {} })
+  expect(result).toMatchObject({ isError: true })
+  expect(flaky.calls()).toEqual(['get_state'])
 })
