@@ -111,8 +111,8 @@ const MUTATION_WORDS = new Set([
 
 function resentOnReconnect(server: Server, tool: string): boolean {
   const words = tool
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
+    .split(/[^a-zA-Z0-9]+|(?<=[a-z0-9])(?=[A-Z])/)
+    .map((word) => word.toLowerCase())
     .filter(Boolean)
   if (words.length === 0 || !READ_WORDS.has(words[0])) return false
   if (words.some((word) => MUTATION_WORDS.has(word))) return false
@@ -452,15 +452,15 @@ export default async function mcp(host: ExtensionHost) {
   ) {
     await restart(server)
     const originalMessage = redact(server, original)
-    const client = server.client
-    if (server.state !== 'connected' || !client)
-      return failure(
-        `MCP ${name}/${tool} failed: ${originalMessage}. The reconnect did not complete (${server.state}${server.error ? `, ${server.error}` : ''}); try again.`,
-      )
-    await pace(RESEND_SETTLE_MS)
+    await pace(RESEND_SETTLE_MS, signal).catch(overshadowed)
     if (signal?.aborted)
       return failure(
         `MCP ${name}/${tool} failed: ${originalMessage}. Aborted before the retry could be issued.`,
+      )
+    const client = server.state === 'connected' ? server.client : undefined
+    if (!client)
+      return failure(
+        `MCP ${name}/${tool} failed: ${originalMessage}. The reconnect did not complete (${server.state}${server.error ? `, ${server.error}` : ''}); try again.`,
       )
     try {
       const result = await client.callTool(tool, args, {

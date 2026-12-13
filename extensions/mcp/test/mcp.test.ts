@@ -471,6 +471,7 @@ it('does not re-issue a read-named tool whose annotations say it is not read-onl
   cleanup.push(() => removeTemp(root))
   const flaky = await flakyServe([
     { name: 'get_state', inputSchema: { type: 'object' }, annotations: { readOnlyHint: false } },
+    { name: 'get_flags', inputSchema: { type: 'object' }, annotations: { destructiveHint: true } },
   ])
   const { host, status } = flakyHost(root, flaky.url)
   const [tool] = (await mcp(host)).tools!
@@ -479,7 +480,36 @@ it('does not re-issue a read-named tool whose annotations say it is not read-onl
     tool.execute(args as never, {} as never, { abortSignal: new AbortController().signal } as never)
 
   flaky.die()
-  const result = await run({ server: 'mail', tool: 'get_state', args: {} })
-  expect(result).toMatchObject({ isError: true })
+  const vetoed = await run({ server: 'mail', tool: 'get_state', args: {} })
+  expect(vetoed).toMatchObject({ isError: true })
   expect(flaky.calls()).toEqual(['get_state'])
+
+  flaky.die()
+  const destructive = await run({ server: 'mail', tool: 'get_flags', args: {} })
+  expect(destructive).toMatchObject({ isError: true })
+  expect(flaky.calls()).toEqual(['get_state', 'get_flags'])
+})
+
+it('re-issues a camelCase read-style call that dies on a broken connection', async () => {
+  const root = await temp()
+  cleanup.push(() => removeTemp(root))
+  const flaky = await flakyServe([
+    { name: 'listMessages', inputSchema: { type: 'object' } },
+    { name: 'listAndDelete', inputSchema: { type: 'object' } },
+  ])
+  const { host, status } = flakyHost(root, flaky.url)
+  const [tool] = (await mcp(host)).tools!
+  await until(() => status().every((server) => server.state === 'connected'))
+  const run = (args: unknown) =>
+    tool.execute(args as never, {} as never, { abortSignal: new AbortController().signal } as never)
+
+  flaky.die()
+  const result = await run({ server: 'mail', tool: 'listMessages', args: {} })
+  expect(result).toMatchObject({ isError: false })
+  expect(flaky.calls()).toEqual(['listMessages', 'listMessages'])
+
+  flaky.die()
+  const compound = await run({ server: 'mail', tool: 'listAndDelete', args: {} })
+  expect(compound).toMatchObject({ isError: true })
+  expect(flaky.calls()).toEqual(['listMessages', 'listMessages', 'listAndDelete'])
 })
