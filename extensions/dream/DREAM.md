@@ -123,7 +123,7 @@ You coordinate the dream. You change nothing: no code, no memory, no settings. Y
 ### The passes
 
 Every pass starts from @ultimate's handoff in its brief, then reads with codemode (`ultimate.entries`,
-`ultimate.search`, `ultimate.conversations`, `ultimate.trace`), `memory`, `git log` and the code. Every claim cites
+`ultimate.search`, `ultimate.conversations`, `ultimate.trace`), `memory` (a tool, not a global: in codemode call it `await tools.memory(...)`), `git log` and the code. Every claim cites
 `#conversation/entry`, a trace error, a commit or `path:line`. Conversation summaries and abstracts (in the root's
 tally, `ultimate.entries(<root>)`) are the cheap way in; open a conversation only where they point at something.
 
